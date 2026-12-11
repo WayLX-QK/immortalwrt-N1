@@ -1,0 +1,49 @@
+#!/bin/sh
+# 首次开机自动初始化脚本，执行成功返回 0 后会自动删除
+# 0. 强制锁定单臂网络拓扑 (防止打包脚本修改 br-lan 或引入主路由 DNS)
+uci set network.lan.device='br-lan' 2>/dev/null || true
+uci set network.lan.ipaddr='192.168.1.2' 2>/dev/null || true
+uci set network.lan.netmask='255.255.255.0' 2>/dev/null || true
+uci set network.lan.gateway='192.168.1.1' 2>/dev/null || true
+uci set network.lan.delegate='0' 2>/dev/null || true
+uci delete network.lan.dns 2>/dev/null || true
+uci add_list network.lan.dns='223.5.5.5' 2>/dev/null || true
+uci add_list network.lan.dns='119.29.29.29' 2>/dev/null || true
+uci commit network 2>/dev/null || true
+
+# 1. 确保 /dev/net/tun 模块开机加载
+if [ ! -e /etc/modules.d/30-tun ]; then
+	echo "tun" > /etc/modules.d/30-tun
+fi
+
+# 2. 修复 OpenWrt 23.05+ 下 uuplugin 查找 /usr/bin/xtables-nft-multi 的路径差异
+if [ -x /usr/sbin/xtables-nft-multi ] && [ ! -e /usr/bin/xtables-nft-multi ]; then
+	ln -sf /usr/sbin/xtables-nft-multi /usr/bin/xtables-nft-multi
+fi
+
+# 3. 预设 Aria2 适配 exFAT 机械硬盘 (禁用预分配 + root权限 + 32MB缓存 + 限2并发防卡顿)
+if [ -f /etc/config/aria2 ]; then
+	uci set aria2.main.enabled='0' 2>/dev/null || true
+	uci set aria2.main.user='root' 2>/dev/null || true
+	uci set aria2.main.dir='/mnt/sda1/Downloads' 2>/dev/null || true
+	uci set aria2.main.file_allocation='none' 2>/dev/null || true
+	uci set aria2.main.disk_cache='32M' 2>/dev/null || true
+	uci set aria2.main.max_concurrent_downloads='2' 2>/dev/null || true
+	uci set aria2.main.rpc_listen_port='6800' 2>/dev/null || true
+	uci commit aria2 2>/dev/null || true
+fi
+
+# 4. 预设机械硬盘闲置 15 分钟自动休眠
+if [ -f /etc/config/hd-idle ]; then
+	uci set hd-idle.@hd-idle[0].disk='sda' 2>/dev/null || true
+	uci set hd-idle.@hd-idle[0].enabled='1' 2>/dev/null || true
+	uci set hd-idle.@hd-idle[0].idle_time_unit='minutes' 2>/dev/null || true
+	uci set hd-idle.@hd-idle[0].idle_time_interval='15' 2>/dev/null || true
+	uci commit hd-idle 2>/dev/null || true
+fi
+
+# 5. 兜底禁用可能残余的无关服务
+/etc/init.d/dockerd disable 2>/dev/null || true
+/etc/init.d/samba4 disable 2>/dev/null || true
+
+exit 0
